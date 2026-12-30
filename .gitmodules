@@ -1,3 +1,6 @@
 [submodule "caltech10-assembler"]
 	path = caltech10-assembler
 	url = https://github.com/chostmadsen/caltech10-assembler.git
+[submodule "caltech-10-cpu-helpers"]
+	path = caltech-10-cpu-helpers
+	url = https://github.com/chostmadsen/caltech-10-cpu-helpers.git

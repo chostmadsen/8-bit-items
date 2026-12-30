@@ -1,0 +1,161 @@
+MODULE      CPU
+TITLE       'Caltech 10 CPU'
+
+"-INFO-----------------------------------------------------------------------------------"
+
+" Description
+"       Top level file for the Caltech 10 CPU. Connects to all other modules to make a
+"       full CPU.
+
+" Inputs
+"       prog_db[15..0]          program data bus            16-bit
+"       reset                   system reset
+"       clock                   system clock
+
+" I/O
+"       dd_bus[7..0]            data data bus               8-bit
+
+" Outputs
+"       pa_bus[12..0]           programm address bus        13-bit
+"       da_bus[7..0]            data address bus            8-bit
+"       rd                      read signal (dd_bus)
+"       wr                      write signal (dd_bus)
+"       io                      use memory (0) or io (1)
+
+" Status Outputs
+"       acc[7..0]               accumulator                 8-bit
+"       flags[7..0]             flag register               8-bit
+"       x_reg[7..0]             x register                  8-bit
+"       s_reg[7..0]             s register                  8-bit
+
+" History
+"       2017.02.15  Glen George             initial revision
+"       2021.01.05  Glen George             updated comments
+"       2026.03.16  Christian Host-Madsen   reformatted
+"       2026.03.17  Christian Host-Madsen   started
+"       2026.03.21  Christian Host-Madsen   finalized
+
+"-PIN-/-SIGNAL-/-BUS-DECLARATION---------------------------------------------------------"
+
+" inputs
+    ProgramDB15..ProgramDB0             pin;        " program data bus          16-bit
+    Reset                           pin;        " input system reset
+    Clock                           pin;        " input system clock
+
+" i/o
+    DataDB7..DataDB0              pin;        " i/o data data bus         8-bit
+
+" outputs
+    ProgramAB12..ProgramAB0             pin;        " program address bus       13-bit
+    DataAB7..DataAB0              pin;        " data address bus          8-bit
+    RD                              pin;        " read signal for dd_bus
+    WR                              pin;        " write signal for dd_bus
+    IO                              pin;        " use memory (0) or io (1)
+
+" debugging / status outputs
+    Accum7..Accum0                    pin;        " accumulator               8-bit
+    Flags7..Flags0                pin;        " flag register             8-bit
+    XReg7..XReg0                pin;        " x register                8-bit
+    SReg7..SReg0                pin;        " s register                8-bit
+
+" buses
+    ProgramDB      =   [ProgramDB15..ProgramDB0];      " program data bus bus      16-bit
+    DataAB      =   [DataAB7..DataAB0];       " data address bus bus      8-bit
+    ProgramAB      =   [ProgramAB12..ProgramAB0];      " program address bus bus   13-bit
+    DataDB      =   [DataDB7..DataDB0];       " data data bus bus (lmao)  8-bit
+    Accum         =   [Accum7..Accum0];
+    Flags       =   [Flags7..Flags0];
+    XReg       =   [XReg7..XReg0];
+    SReg       =   [SReg7..SReg0];
+
+"-MODULE-CONNECTION----------------------------------------------------------------------"
+
+" module decleration
+    CU  INTERFACE   ( pd_bus_15..pd_bus_0, flags_7..flags_0, reset, clock
+                      -> pau_ctrl_5..pau_ctrl_0,                                    " pau
+                         dau_ctrl_8..dau_ctrl_0,                                    " dau
+                         alu_ctrl_17..alu_ctrl_0,                                   " alu
+                         ir_15..ir_0, rd, wr, io,                                   " cpu
+                         dta_mux_1..dta_mux_0, off_mux_0, ddb_mux_2..ddb_mux_0 );   " mux
+    PAU INTERFACE  ( ctrl_5..ctrl_0, abs_12..abs_0, off_7..off_0, reset, clock
+                       -> prgm_adrs_12..prgm_adrs_0, pc_12..pc_0               );
+    DAU INTERFACE  ( ctrl_8..ctrl_0, acc_7..acc_0, off_7..off_0, reset, clock
+                      -> data_adrs_7..data_adrs_0,
+                          x_reg_7..x_reg_0, s_reg_7..s_reg_0                   );
+    ALU INTERFACE  ( ctrl_17..ctrl_0, data_7..data_0, reset, clock
+                      -> acc_7..acc_0, flags_7..flags_0                        );
+
+" module instances
+    cu              FUNCTIONAL_BLOCK    CU;
+    pau             FUNCTIONAL_BLOCK    PAU;
+    dau             FUNCTIONAL_BLOCK    DAU;
+    alu             FUNCTIONAL_BLOCK    ALU;
+
+"-EQUATIONS------------------------------------------------------------------------------"
+
+EQUATIONS
+
+" program memory access unit inputs
+    cu.[pd_bus_15..pd_bus_0]    =   ProgramDB;
+    cu.[flags_7..flags_0]       =   Flags;
+    " control signals
+    pau.[ctrl_5..ctrl_0]        =   cu.[pau_ctrl_5..pau_ctrl_0];
+    " offsets
+    pau.[abs_12..abs_0]         =   cu.[ir_12..ir_0];
+    pau.[off_7..off_0]          =   ( cu.[ir_7..ir_0]   &  cu.off_mux_0 ) #
+                                    ( DataDB            & !cu.off_mux_0 );
+
+" data memory access unit inputs
+    dau.[ctrl_8..ctrl_0]        =   cu.[dau_ctrl_8..dau_ctrl_0];
+    dau.[acc_7..acc_0]          =   Accum;
+    dau.[off_7..off_0]          =   cu.[ir_7..ir_0];
+
+" data memory access unit outputs
+    SReg                        =   dau.[s_reg_7..s_reg_0];
+    XReg                        =   dau.[x_reg_7..x_reg_0];
+
+" arithmetic logic unit inputs
+    alu.[ctrl_17..ctrl_0]       =   cu.[alu_ctrl_17..alu_ctrl_0];
+    alu.[data_7..data_0]        =   ( SReg             & !cu.dta_mux_1 & !cu.dta_mux_0 ) #
+                                    ( XReg             &  cu.dta_mux_1 & !cu.dta_mux_0 ) #
+                                    ( cu.[ir_7..ir_0]  & !cu.dta_mux_1 &  cu.dta_mux_0 ) #
+                                    ( DataDB           &  cu.dta_mux_1 &  cu.dta_mux_0 );
+" arithmetic logic unit outputs
+    Accum                       =   alu.[acc_7..acc_0];
+    Flags                       =   alu.[flags_7..flags_0];
+
+" cpu outputs
+    RD                          =   cu.rd & !Clock;                     " read
+    WR                          =   cu.wr & !Clock;                     " write
+    IO                          =   cu.io;                              " io
+    ProgramAB                   =   pau.[pc_12..pc_0];
+"   ProgramAB                   =   [0, 0, 0, 0, cu.dau_ctrl_8..cu.dau_ctrl_0];
+"   ProgramAB = cu.[alu_ctrl_17..alu_ctrl_5];
+     DataAB                     =   dau.[data_adrs_7..data_adrs_0];
+" DataAB = [0, 0, cu.pau_ctrl_5..cu.pau_ctrl_0];
+    DataDB          =   ( Flags & cu.ddb_mux_2 ) # 
+                        ( Accum & !cu.ddb_mux_2 & !cu.ddb_mux_1 & !cu.ddb_mux_0 ) # 
+                        ( [0, 0, 0, pau.prgm_adrs_12..pau.prgm_adrs_8] & cu.ddb_mux_0 ) # 
+                        ( pau.[prgm_adrs_7..prgm_adrs_0] & cu.ddb_mux_1 );
+" DataDB = [0, 0, cu.pau_ctrl_5..cu.pau_ctrl_0];
+" all clocks
+    cu.reset        =   Reset;      cu.clock        =   Clock;          " cu
+    pau.reset       =   Reset;      pau.clock       =   Clock;          " pau
+    dau.reset       =   Reset;      dau.clock       =   Clock;          " dau
+    alu.reset       =   Reset;      alu.clock       =   Clock;          " alu
+
+" enablers
+    DataDB.OE       =   WR;
+    " always enabled
+    ProgramAB.OE                =   ^h1fff;
+    DataAB.OE                   =   ^hff;
+    RD.OE                       =   1;
+    WR.OE                       =   1;
+    IO.OE                       =   1;
+    [Accum7..Accum0].OE         =   ^hff;
+    [Flags7..Flags0].OE         =   ^hff;
+    [XReg7..XReg0].OE           =   ^hff;
+    [SReg7..SReg0].OE           =   ^hff;
+
+END  CPU
+

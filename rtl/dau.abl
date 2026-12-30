@@ -1,0 +1,186 @@
+MODULE      DAU
+INTERFACE   ( ctrl_8..ctrl_0, acc_7..acc_0, off_7..off_0, reset, clock
+              -> data_adrs_7..data_adrs_0, x_reg_7..x_reg_0, s_reg_7..s_reg_0 )
+TITLE       'Data Memory Access Unit'
+
+"-INFO-----------------------------------------------------------------------------------"
+
+" Description
+"       Data memory management unit for the Caltech 10 CPU. Determines a 8-bit data
+"       address based 8-bit memory addresses or 8-bit registers with 8-bit offsets and
+"       control signals.
+
+" Control Signals
+
+"       Opcodes are calculated based on the control signals. _ represents don't cares, and
+"       `read` and `write` signals for each operation are given. `st` and `ld`
+"       instructions have the same control signals with differing `read` / `write`
+"       signals. Control signals are in the format below.
+"
+"       opcode              control signals     action
+
+"       Debugging Instructions
+"       RESET               0 0 11 00 000       RESET
+
+"       No Operation
+"       NOP                 x x 00 xx xxx       data_adrs <-   xxx
+
+"       General Loading
+"        adrs_o             1 0 00 xx 000       data_adrs <-   off
+"        adrs_x  + off      1 0 00 xx 001       data_adrs <-   x_reg   + off
+"        adrs_s  + off      1 0 00 xx 010       data_adrs <-   s_reg   + off
+
+"       Pre / Post Loading (x)
+"        adrs_x+ + off      1 0 01 01 001       data_adrs <-   x_reg++ + off
+"        adrs_x- + off      1 0 01 11 001       data_adrs <-   x+reg++ + off
+"       +adrs_x  + off      1 1 01 01 001       data_adrs <- ++x_reg   + off
+"       -adrs_x  + off      1 1 01 11 001       data_adrs <- --x_reg   + off
+
+"       Pre / Post Loading (s)
+"        adrs_s+ + off      1 0 10 01 010       data_adrs <-   s_reg++ + off
+"        adrs_s- + off      1 0 10 11 010       data_adrs <-   s+reg++ + off
+"       +adrs_s  + off      1 1 10 01 010       data_adrs <- ++s_reg   + off
+"       -adrs_s  + off      1 1 10 11 010       data_adrs <- --s_reg   + off
+
+"       MISC Loading
+"       call   [ 3, 2 ]     0 1 10 11 010       data_adrs <- --s_reg
+"       rts    [ i, 2 ]     0 0 10 01 010       data_adrs <-   s_reg++
+"       popf                0 0 10 01 010       data_adrs <-   s_reg++
+"       pushf               0 1 10 11 010       data_adrs <- --s_reg
+
+"       Incrementing
+"       inx                 x x 01 01 001                    ++x_reg
+"       ins                 x x 10 01 010                    ++s_reg
+"       dex                 x x 01 11 001                    --x_reg
+"       des                 x x 10 11 010                    --s_reg
+
+"       Storing
+"       tax                 x x 01 00 100       x_reg     <-   acc
+"       tas                 x x 10 00 100       s_reg     <-   acc
+
+"       The control signals do the modifications below. Utilized opcodes are
+"       pre-calculated below.
+"
+"           ctrl_n              action
+
+"       signal action
+"           ctrl_8              data_adrs   <-  off_src + off
+"          !ctrl_8              data_adrs   <-  off_src
+"
+"           ctrl_7              off_src     <-  stp
+"          !ctrl_7              off_src     <-  src
+"
+"           ctrl_6              s_reg       <-  stp
+"           ctrl_5              x_reg       <-  stp
+"
+"          !ctrl_4..!ctrl_3     stp         <-  src
+"           ctrl_4..ctrl_3      stp         <-  src - 1
+"           ctrl_3              stp         <-  src + 1
+"
+"          !ctrl_2..!ctrl_0     src         <-  00
+"           ctrl_2              src         <-  acc
+"           ctrl_1              src         <-  s_reg
+"           ctrl_0              src         <-  x_reg
+
+" History
+"       2026.03.02  Christian Host-Madsen   creation
+"       2026.03.14  Christian Host-Madsen   initial draft completion
+
+"-PINS-/-NODES-/-BUSES-------------------------------------------------------------------"
+
+" inputs
+    " control signals
+    ctrl_8..ctrl_0                  pin     ISTYPE 'COM';
+
+    " address global
+    acc_7..acc_0                    pin     ISTYPE 'COM';
+    " address offset  
+    off_7..off_0                    pin     ISTYPE 'COM';
+
+    " reset and clock
+    reset                           pin     ISTYPE 'COM';
+    clock                           pin     ISTYPE 'COM';
+
+" outputs
+    " data data address
+    data_adrs_7..data_adrs_0        pin     ISTYPE 'COM';
+
+    " registers
+    x_reg_7..x_reg_0                pin     ISTYPE 'REG, KEEP';
+    s_reg_7..s_reg_0                pin     ISTYPE 'REG, KEEP';
+
+" nodes
+    " address source
+    adrs_src_7..adrs_src_0          node    ISTYPE 'COM';      " address soure
+    " step (inc / dec)
+    step_7..step_0                  node    ISTYPE 'COM';      " inc / dec step
+    carry_stp_7..carry_stp_1        node    ISTYPE 'COM';      " inc / dec carry
+    adrs_stp_7..adrs_stp_0          node    ISTYPE 'COM';      " inc / dec address
+    " offset
+    off_src_7..off_src_0            node    ISTYPE 'COM';      " offset source
+    carry_off_7..carry_off_1        node    ISTYPE 'COM';      " offset carry
+
+" buses
+    " constant buses
+    dec         =   [1, 1, 1, 1, 1, 1, 1];                      " high decrement
+    " input buses
+    x_reg       =   [x_reg_7..x_reg_0];                         " x register
+    s_reg       =   [s_reg_7..s_reg_0];                         " s register
+    off         =   [off_7..off_0];                             " offset
+    acc         =   [acc_7..acc_0];                             " accumulator
+    " output buses
+    data_adrs   =   [data_adrs_7..data_adrs_0];                 " data address
+    " address source bus
+    adrs_src    =   [adrs_src_7..adrs_src_0];                   " address source
+    " step buses
+    step        =   [step_7..step_0];                           " inc / dec step
+    carry_stp   =   [carry_stp_7..carry_stp_1, 0];              " inc / dec carry
+    adrs_stp    =   [adrs_stp_7..adrs_stp_0];                   " inc / dec address
+    " offset buses
+    off_src     =   [off_src_7..off_src_0];                     " offset source
+    carry_off   =   [carry_off_7..carry_off_1, 0];              " offset carry
+
+"-EQUATIONS------------------------------------------------------------------------------"
+EQUATIONS
+
+" clocks
+x_reg.CLK   =   clock;
+x_reg.CLR   =   reset;
+s_reg.CLK   =   clock;
+s_reg.CLR   =   reset;
+
+" address source calculation
+    " set address source (8 x 4:1)
+    adrs_src        =   ( x_reg     &    ctrl_0 ) #             " load x reg
+                        ( s_reg     &    ctrl_1 ) #             " load s reg
+                        ( acc       &    ctrl_2 );              " load acc
+
+    " set address step (8 x 3:1)
+    step_0          =   ctrl_3;                                 " dec / inc
+    step[7..1]      =   (dec & ctrl_4);                         " dec
+
+    " set carry for stepped address
+    carry_stp[7..1] =   (adrs_src[6..0] & step[6..0]) # 
+                        (carry_stp[6..0] & (adrs_src[6..0] $ step[6..0]));
+    " step address
+    adrs_stp        =   (adrs_src $ step) $ carry_stp[7..0];
+
+    " adjust address source (8 x 2:1)
+    x_reg           :=  ( x_reg     &   !ctrl_5 ) #
+                        ( adrs_stp  &    ctrl_5 );              " set x reg
+    s_reg           :=  ( s_reg     &   !ctrl_6 ) #
+                        ( adrs_stp  &    ctrl_6 );              " set s reg
+
+" data address calculation
+    " set source for offset (8 x 2:1)
+    off_src         =   ( adrs_src  & !ctrl_7 ) #               " source    (post)
+                        ( adrs_stp  &  ctrl_7 );                " step      (pre)
+
+    " set carry foor offset
+    carry_off[7..1] =   (off_src[6..0] & (off[6..0] & ctrl_8)) #
+                        (carry_off[6..0] & (off_src[6..0] $ (off[6..0] & ctrl_8)));
+    " calculate final data address
+    data_adrs       =   (off_src $ (off & ctrl_8)) $ carry_off[7..0];
+
+END         DAU
+

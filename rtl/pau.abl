@@ -1,0 +1,116 @@
+MODULE      PAU
+INTERFACE   ( ctrl_5..ctrl_0, abs_12..abs_0, off_7..off_0, reset, clock
+              -> prgm_adrs_12..prgm_adrs_0, pc_12..pc_0                 )
+TITLE       'Program Data Access Unit'
+
+"-INFO-----------------------------------------------------------------------------------"
+
+" Description
+"       Program Data Access Unit for the Caltech 10 CPU. Modifies the 13-bit program
+"       counter based on its value, a 13-bit absolute jump, an 8-bit relative jump, and
+"       control signals.
+
+" Control Signals
+"       Control signals are notated in the format below. The pc change is notated in the
+"       `action` section
+"
+"           opcode          signal              action
+"
+"       Control signals are in the format ctrl_5..ctrl_0. `a` and `o` represent abs and 
+"       off, respectively, in that location. `h` represents off_7, and `l` represents 
+"       the bottom 5 bits of off, offset from its start. This can be viewed in the `buses`
+"       section. Numbers represent numbers.
+
+"           zro             000000              pc <-      00000 00000000
+
+"           hld             100000              pc <- pc + 00000 00000000
+"           inc             100001              pc <- pc + 00000 00000001
+"           abs_jmp         000010              pc <-      aaaaa aaaaaaaa
+"           rel_jmp         101100              pc <- pc + hhhhh oooooooo
+"           rts_low         001000              pc <-      00000 oooooooo
+"           rts_hgh         110000              pc <- pc + lllll 00000000
+
+" History
+"       2026.02.23  Christian Host-Madsen   creation
+"       2026.02.24  Christian Host-Madsen   first draft completion with awful debugging
+"       2026.02.25  Christian Host-Madsen   finished debugging and reduced logic
+"       2026.02.27  Christian Host-Madsen   demo and submission
+"       2026.03.03  Christian Host-Madsen   optimization and documentation update
+
+"-PINS-/-NODES-/-BUSES-------------------------------------------------------------------"
+
+" inputs
+    " control signals
+    ctrl_5..ctrl_0                  pin     ISTYPE 'COM';
+
+    " pc offset
+    off_7..off_0                    pin     ISTYPE 'COM';
+    abs_12..abs_0                   pin     ISTYPE 'COM';
+
+    " reset and clock
+    reset                           pin     ISTYPE 'COM';
+    clock                           pin     ISTYPE 'COM';
+
+" outputs
+    prgm_adrs_12..prgm_adrs_0       pin     ISTYPE 'COM';
+    pc_12..pc_0                     pin     ISTYPE 'REG, KEEP';
+
+" nodes
+    mux_12..mux_0                   node    ISTYPE 'COM';
+    carry_12..carry_1               node    ISTYPE 'COM';
+
+" buses
+    " all possible low (8-bit)
+    one_low     =   [0, 0, 0, 0, 0, 0, 0, 1];
+    abs_low     =   [abs_7..abs_0];                             " a
+    off_fll     =   [off_7..off_0];                             " o
+    pcp_low     =   [pc_7..pc_0];                               " p
+
+    " all possible high (5-bit)
+    abs_hgh     =   [abs_12..abs_8];                            " a
+    off_hgh     =   [off_7, off_7, off_7, off_7, off_7];        " h
+    off_low     =   [off_4..off_0];                             " l
+
+    " address buses
+    pc_low      =   [pc_7..pc_0];
+    pc_hgh      =   [pc_12..pc_8];
+    pc          =   [pc_12..pc_0];
+    prgm_adrs   =   [prgm_adrs_12..prgm_adrs_0];
+
+    " nodes
+    mux_low     =   [mux_7..mux_0];
+    mux_hgh     =   [mux_12..mux_8];
+    carry       =   [carry_12..carry_1, 0];                     " carry_0 is always zero
+
+"-EQUATIONS------------------------------------------------------------------------------"
+EQUATIONS
+
+" clocks
+pc.CLR      =   reset;
+pc.CLK      =   clock;
+
+" control signal low mux (8 x 3:1) for pc low change (8 x 2:1 using zero)
+mux_low     =  "( 0         & ![2, 4] ) #                       ' zro, hld, rts hgh
+                ( one_low   &  ctrl_0 ) #                       " inc
+                ( abs_low   &  ctrl_1 ) #                       " abs
+                ( off_fll   &  ctrl_3 );                        " rel jmp, rts low
+
+" control signal high mux (5 x 4:1) for pc high change (8 x 3:1 using zero)
+mux_hgh     =  "( 0         & ![0, 3] ) #                       ' zro, hld, inc, rts low
+                ( abs_hgh   &  ctrl_1 ) #                       " abs
+                ( off_hgh   &  ctrl_2 ) #                       " rel jmp
+                ( off_low   &  ctrl_4 );                        " rts hgh
+
+" set carry
+carry[8..1]     =   ((pc_low & ctrl_5) & mux_low) #
+                    (carry[7..0] & ((pc_low & ctrl_5) $ mux_low));
+carry[12..9]    =   ((pc[11..8] & ctrl_5) & mux_hgh[3..0]) #
+                    (carry[11..8] & ((pc[11..8] & ctrl_5) $ mux_hgh[3..0]));
+" add mux to pc
+pc_low          :=  ((pc_low & ctrl_5) $ mux_low) $ carry[7..0];
+pc_hgh          :=  ((pc_hgh & ctrl_5) $ mux_hgh) $ carry[12..8];
+" set program address
+prgm_adrs       =   pc;
+
+END         PAU
+

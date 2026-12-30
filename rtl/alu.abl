@@ -1,0 +1,231 @@
+MODULE      ALU
+INTERFACE   ( ctrl_17..ctrl_0, data_7..data_0, reset, clock
+              -> acc_7..acc_0, flags_7..flags_0             )
+TITLE       'Arithmetic Logic Unit'
+
+"-INFO-----------------------------------------------------------------------------------"
+
+" Description
+"       Arithmetic Logic Unit for the Caltech 10 CPU. Modifies the 8-bit accumulator and
+"       computes flags based on its value, an 8-bit input value, and control signals.
+
+"       RESET   [       ] [zsvc u i]  00 00001 001 0000 0000    RESET
+
+"       ALU Instructions
+"       and     [acc val] [zs      ]  00 11110 001 0000 1000    acc <-    acc &  val
+"       or      [acc val] [zs      ]  00 11110 001 0000 1110    acc <-    acc #  val
+"       xor     [acc val] [zs      ]  00 11110 001 0000 0110    acc <-    acc $  val
+
+"       not     [acc    ] [zs      ]  00 11110 001 0000 0101    acc <- !  acc
+
+"       add     [acc val] [zsvc    ]  00 11000 001 0100 1100    acc <-    acc +  val
+"       adc     [acc val] [zsvc    ]  00 11000 001 1100 1100    acc <-    acc +  val +  c
+"       sub     [acc val] [zsvc    ]  00 11000 001 0111 0011    acc <-    acc -  val
+"       sbb     [acc val] [zsvc    ]  00 11000 001 1111 0011    acc <-    acc -  val +  c
+
+"       inc     [acc    ] [zsvc    ]  00 11000 001 0101 0000    acc <-    acc +  1
+"       dec     [acc    ] [zsvc    ]  00 11000 001 0110 1111    acc <-    acc -  1
+"       neg     [acc    ] [zsvc    ]  00 11000 001 0011 0101    acc <- -  acc
+
+"       cmp     [acc val] [zsvc    ]  00 11000 101 0111 0011              acc -  val
+"       tst     [acc val] [zs      ]  00 11110 101 0000 1000              acc &  val
+
+"       rlc     [acc    ] [zsvc    ]  00 11000 001 1100 1010    acc <- ^  c   <  acc |
+
+"       shift instructions
+"       lsr     [acc    ] [zsvc    ]  00 11000 010 0000 xxx1    acc <-    acc  > c
+"       asr     [acc    ] [zsvc    ]  00 11000 010 0010 xxx1    acc <- ^| acc  > c
+"       ror     [acc    ] [zsvc    ]  00 11000 010 0100 xxx1    acc <-  | acc ^> c
+"       rrc     [acc    ] [zsvc    ]  00 11000 010 1000 xxx1    acc <-  | acc  > c   ^
+
+"       rol     [acc    ] [zsvc    ]  00 11000 010 0001 xxx0    acc <-    c   <^ acc |
+"       lsl     [acc    ] [zsvc    ]  00 11000 010 0000 xxx0    acc <-    c   <  acc
+
+"       Flag Instructions
+"       stc     [       ] [   c    ]  01 11011 100 xxx0 xxxx    c   <-    1
+"       stu     [       ] [     u  ]  00 10111 10x xxx0 xxxx    u   <-    1
+"       sti     [       ] [       i]  00 01111 10x xxx0 xxxx    u   <-    1
+"       clc     [       ] [   c    ]  01 11011 100 xxx1 xxxx    c   <-    0
+"       clu     [       ] [     u  ]  00 10111 10x xxx1 xxxx    u   <-    0
+"       cli     [       ] [       i]  00 01111 10x xxx1 xxxx    u   <-    0
+
+"       MISC Instructions
+"       nop     [       ] [        ]  00 11111 10x xxxx xxxx    acc <-    acc
+"       load    [    val] [        ]  00 11111 001 0000 1100    acc <-    val
+"       popf    [    val] [zsvc u i]  10 00000 10x xxxx xxxx    flg <-    val
+
+" Control Signals
+"       ctrl_17                 popf
+"       ctrl_16                 overwrite c flag
+"       ctrl_15..ctrl_11        mask i, u, c, v, zs
+"       ctrl_10..ctrl_8         nop, shift, f-block
+"       ctrl_7..ctrl_4          specific controls in adder / shifter
+"       ctrl_3..ctrl_0          f-block, ctrl_0 for right shift also
+
+" History
+"       2026.02.27  Christian Host-Madsen   creation
+"       2026.02.27  Christian Host-Madsen   f-block and adder completion
+"       2026.03.02  Christian Host-Madsen   shifter / rotator completion
+"       2026.03.02  Christian Host-Madsen   flag and full initial completion
+"       2026.03.03  Christian Host-Madsen   added inc/dec commands and inital testing
+"       2026.03.04  Christian Host-Madsen   final debugging and completion
+"       2026.03.15  Christian Host-Madsen   rewritten to be more efficient
+
+"-PINS-/-NODES-/-BUSES-------------------------------------------------------------------"
+
+" inputs
+    " control signals
+    ctrl_17..ctrl_0                 pin     ISTYPE 'COM';
+
+    " operand b (referenced as just b)
+    data_7..data_0                  pin     ISTYPE 'COM'; 
+
+    " reset and clock
+    reset                           pin     ISTYPE 'COM';
+    clock                           pin     ISTYPE 'COM';
+
+" outputs
+    " operand a / accumulator (referenced as just a)
+    acc_7..acc_0                    pin     ISTYPE 'REG, KEEP';
+    " flags
+    flags_7..flags_0                pin     ISTYPE 'REG, KEEP';
+
+" nodes
+    " f-block outputs
+    mux_f_7..mux_f_0                node    ISTYPE 'COM';
+
+    " adder carry outputs
+    carry_8..carry_0                node    ISTYPE 'COM';
+    " adder outputs
+    add_out_7..add_out_0            node    ISTYPE 'COM';
+    " adder carry
+    add_out_c                       node    ISTYPE 'COM';
+    " adder overflow
+    add_out_v                       node    ISTYPE 'COM';
+
+    " shift / rotate outputs
+    shft_out_7..shft_out_0          node    ISTYPE 'COM';
+    " shift / rotate carry
+    shft_out_c                      node    ISTYPE 'COM';
+    " shift / rotate overflow
+    shft_out_v                      node    ISTYPE 'COM';
+
+    " zs flags
+    zro                             node    ISTYPE 'COM';
+    sgn                             node    ISTYPE 'COM';
+
+" buses
+    " operands
+    a           =   [acc_7..acc_0];
+    b           =   [data_7..data_0];
+    " flags
+    flags       =   [flags_7..flags_0];
+    " f-block outputs
+    mux_f       =   [mux_f_7..mux_f_0];
+    " arithmetic
+    carry       =   [carry_8..carry_0];
+    add_out     =   [add_out_7..add_out_0];
+    " shifting
+    shft_out    =   [shft_out_7..shft_out_0];
+
+EQUATIONS
+
+" clocks
+a.CLR       =   reset;
+a.CLK       =   clock;
+flags.CLR   =   reset;
+flags.CLK   =   clock;
+
+" f-block
+    " f-block mux (8|8 x 4:1)
+    mux_f   =   ( !a & !b   &  ctrl_0 ) #                       " !a !b
+                (  a & !b   &  ctrl_1 ) #                       "  a !b
+                ( !a &  b   &  ctrl_2 ) #                       " !a  b
+                (  a &  b   &  ctrl_3 );                        "  a  b
+
+" adder
+    " set carry_0       (7) use carry    flip carry in (4)
+    carry_0     =   (flags_3 & ctrl_7) $ ctrl_4;
+    " set carry bus    (6) use a
+    carry[8..1] =   ((a & ctrl_6) & mux_f) # (carry[7..0] & ((a & ctrl_6) $ mux_f));
+    " arithmetic out
+    add_out     =   ((a & ctrl_6) $ mux_f) $ carry[7..0];
+    " flags          flip carry out (5)
+    add_out_c   =   (ctrl_5 $ carry_8);
+    add_out_v   =   (carry_7  $ carry_8);
+
+" shifter / rotator
+    " middle bit mux (6 x 2:1)
+    shft_out[6..1]  =   ( a[7..2]   &  ctrl_0 ) #               " >>
+                        ( a[5..0]   & !ctrl_0 );                " <<
+    " low bit mux (1 x 3:1)
+    shft_out_0      =  "( 0         & !______ ) #               ' asl/lsl
+                        ( acc_1     &  ctrl_0 ) #               " >>
+                        ( acc_7     &  ctrl_4 );                " rol
+                       "(_____________________)                 ' rlc with adder
+    " high bit mux (1 x 5:1)
+    shft_out_7      =  "( 0         & !______ ) #               ' lsr
+                        ( acc_6     & !ctrl_0 ) #               " <<
+                        ( acc_7     &  ctrl_5 ) #               " asr
+                        ( acc_0     &  ctrl_6 ) #               " ror
+                        ( flags_3   &  ctrl_7 );                " rrc
+    " flags
+    shft_out_c      =   ( acc_0 &  ctrl_0 ) # 
+                        ( acc_7 & !ctrl_0 );
+    shft_out_v      =   ( shft_out_7 $  acc_7 ) & !ctrl_0;      " only on <<
+
+" acumulator
+    " accumulator mux (8 x 3:1)
+    a           :=  ( add_out   & !ctrl_10 & ctrl_8  ) #        " uses f-block
+                    ( shft_out  &"!ctrl_10 &"ctrl_9  ) #        " uses shift output
+                    ( a         &  ctrl_10           );         " acc nop
+
+" flag calculation
+    " final zero flag
+    zro         =   (   (!add_out_7 & !add_out_6 & !add_out_5 & !add_out_4 &
+                         !add_out_3 & !add_out_2 & !add_out_1 & !add_out_0 &
+                          ctrl_8                                                 ) #
+                        (!shft_out_7 & !shft_out_6 & !shft_out_5 & !shft_out_4 &
+                         !shft_out_3 & !shft_out_2 & !shft_out_1 & !shft_out_0 &
+                          ctrl_9                                                 )      );
+    " final sign flag
+    sgn         =   ( add_out_7     &  ctrl_8 ) #
+                    ( shft_out_7    &  ctrl_9 );
+
+" flag set
+    " z (zero)
+    flags_0     :=  ( flags_0   &  ctrl_11 & !ctrl_17 ) #       " mask
+                    ( zro       & !ctrl_11 & !ctrl_17 ) #       " change
+                    ( data_0    &  ctrl_17            );        " popf
+    " s (sign)
+    flags_1     :=  ( flags_1   &  ctrl_11 & !ctrl_17 ) #       " mask
+                    ( sgn       & !ctrl_11 & !ctrl_17 ) #       " change
+                    ( data_1    &  ctrl_17            );        " popf
+
+    " v (overflow)
+    flags_2     :=  ( flags_2       &  ctrl_12           ) #    " mask
+                    ( add_out_v     & !ctrl_12 &  ctrl_8 ) #    " add op
+                    ( shft_out_v    &"!ctrl_12 &" ctrl_9 ) #    " shift op
+                    ( data_2        &  ctrl_17           );     " popf
+    " c (carry)
+    flags_3     :=  ( flags_3       &  ctrl_13           ) #    " mask
+                    ( add_out_c     & !ctrl_13 &  ctrl_8 ) #    " add op
+                    ( shft_out_c    & !ctrl_13 &  ctrl_9 ) #    " shift op
+                    (!ctrl_4        &  ctrl_16           ) #    " set (use !ctrl_4)
+                    ( data_2        &  ctrl_17           );     " popf
+
+    " u (user bit)
+    flags_5     :=  ( flags_5   &  ctrl_14 & !ctrl_17 ) #       " mask
+                    (!ctrl_4    & !ctrl_14 & !ctrl_17 ) #       " set (use !ctrl_4)
+                    ( data_5    &             ctrl_17 );        " popf
+    " i (global interrupt)
+    flags_7     :=  ( flags_7   &  ctrl_15 & !ctrl_17 ) #       " mask
+                    (!ctrl_4    & !ctrl_15 & !ctrl_17 ) #       " set (use !ctrl_4)
+                    ( data_7    &             ctrl_17 );        " popf
+
+    " unused flags
+    flags_4     :=  0;
+    flags_6     :=  0;
+
+END         ALU
+

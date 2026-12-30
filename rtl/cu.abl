@@ -1,0 +1,336 @@
+MODULE      CU
+INTERFACE   ( pd_bus_15..pd_bus_0, flags_7..flags_0, reset, clock
+              -> pau_ctrl_5..pau_ctrl_0,                                    " pau
+                 dau_ctrl_8..dau_ctrl_0,                                    " dau
+                 alu_ctrl_17..alu_ctrl_0,                                   " alu
+                 ir_15..ir_0, rd, wr, io,                                   " cpu
+                 dta_mux_1..dta_mux_0, off_mux_0, ddb_mux_2..ddb_mux_0 )    " mux
+"-INFO-----------------------------------------------------------------------------------"
+
+" Description
+"       Attempts most of the extra credit (all rotate/shift with wrong flags, all flag
+"       instructions, in/out instructions, and all register instructions), and fits on 
+"       an LC4256V (any kind).
+
+"       Bit decodes the instruction register into control signals.
+"       Created by creating karnaugh maps for each control signal, and then minimizing.
+"       Minimized with a program I wrote (found here, although this repo is very very
+"       disorganized: https://github.com/chostmadsen/caltech-10-cpu-helpers)
+
+"       Takes the program data bus and flags as inputs, and outputs all the mux controls
+"       and controls for each section.
+
+" History
+"       2026.03.16  Christian Host-Madsen   started bit decoding
+"       2026.03.19  Christian Host-Madsen   finished grouping and writing grouping algo
+"       2026.03.21  Christian Host-Madsen   completion
+
+"-DECLARATIONS---------------------------------------------------------------------------"
+
+" inputs
+    pd_bus_15..pd_bus_0             pin     ISTYPE  'REG';          " program data bus
+    flags_7..flags_0                pin     ISTYPE  'REG';          " flags
+    reset                           pin     ISTYPE  'COM';          " reset
+    clock                           pin     ISTYPE  'COM';          " clock
+
+" outputs
+    rd                              pin     ISTYPE  'COM';          " read
+    wr                              pin     ISTYPE  'COM';          " write
+    io                              pin     ISTYPE  'COM';          " i/o
+    pau_ctrl_5..pau_ctrl_0          pin     ISTYPE  'COM';          " pau control signals
+    dau_ctrl_8..dau_ctrl_0          pin     ISTYPE  'COM';          " dau control signals
+    alu_ctrl_17..alu_ctrl_0         pin     ISTYPE  'COM';          " alu control signals
+    ir_15..ir_0                     pin     ISTYPE  'REG';          " instruction register
+    " mux controls
+    dta_mux_1..dta_mux_0            pin     ISTYPE  'COM';          " data mux
+    off_mux_0                       pin     ISTYPE  'COM';          " offset mux
+    ddb_mux_2..ddb_mux_0            pin     ISTYPE  'COM';          " data data bus mux
+
+" input renaming
+    i                               node    ISTYPE  'COM';          " interrupt flag
+    u                               node    ISTYPE  'COM';          " user-set flag
+    c                               node    ISTYPE  'COM';          " carry flag
+    v                               node    ISTYPE  'COM';          " overflow flag
+    s                               node    ISTYPE  'COM';          " sign flag
+    z                               node    ISTYPE  'COM';          " zero flag
+
+" intermediate terms
+    " global intermediate terms
+    call                            node    ISTYPE  'COM';
+    rts                             node    ISTYPE  'COM';
+    popf                            node    ISTYPE  'COM';
+    pushf                           node    ISTYPE  'COM';
+    " pau intermediate terms
+    jmp_abs                         node    ISTYPE  'COM';
+    jmp_rel                         node    ISTYPE  'COM';
+    rel_en                          node    ISTYPE  'COM';
+    " dau intermediate terms
+    ta_                             node    ISTYPE  'COM';
+    t_a                             node    ISTYPE  'COM';
+    " alu intermediate terms
+    cl                              node    ISTYPE  'COM';
+    dec                             node    ISTYPE  'COM';
+    load                            node    ISTYPE  'COM';
+    neg                             node    ISTYPE  'COM';
+    right                           node    ISTYPE  'COM';
+    asr                             node    ISTYPE  'COM';
+    lsr                             node    ISTYPE  'COM';
+    ror                             node    ISTYPE  'COM';
+    rrc                             node    ISTYPE  'COM';
+    st                              node    ISTYPE  'COM';
+    lsl                             node    ISTYPE  'COM';
+    rlc                             node    ISTYPE  'COM';
+    rol                             node    ISTYPE  'COM';
+    inc                             node    ISTYPE  'COM';
+    " ir hold term
+    ir_hold                         node    ISTYPE  'COM';
+
+" state diagram
+    stall_3..stall_1                node    ISTYPE  'REG';
+
+    STALL       =   [ stall_3, stall_2, stall_1 ];                      " state bits
+    STALL_3     =   [ 1,       0,       0       ];                      " stall 3
+    STALL_2     =   [ 0,       1,       0       ];                      " stall 2
+    STALL_1     =   [ 0,       0,       1       ];                      " stall 1
+    IDLE        =   [ 0,       0,       0       ];                      " idle
+
+    ir          =   [ir_15..ir_0];                                      " ir bus
+    pd_bus      =   [pd_bus_15..pd_bus_0];                              " program data bus
+    cond_rel   =   [ir_13, ir_12, ir_10];                              " rel jmp cond
+
+"-EQUATIONS------------------------------------------------------------------------------"
+
+EQUATIONS
+
+" clocks
+    ir.CLK      =   clock;
+    ir.CLR      =   reset;
+    STALL.CLK   =   clock;
+    STALL.CLR   =   reset;
+
+" flags
+    i           =   flags_7;
+    u           =   flags_5;
+    c           =   flags_3;
+    v           =   flags_2;
+    s           =   flags_1;
+    z           =   flags_0;
+
+"-GLOBAL-INTERMEDIATE-TERMS--------------------------------------------------------------"
+
+" Global Intermediate Terms:
+"       Terms that generate special cases in multiple modules.
+"       Opposed to local intermediate terms, which only apply to that specific module.
+    call        =   ( ir_15 &  ir_14 &  ir_13 );
+    rts         =   (!ir_15 & !ir_13 &  ir_12 &  ir_10 & !ir_7 );
+
+    popf        =   (!ir_15 & !ir_13 & !ir_12 & !ir_10 &  ir_9 );
+    pushf       =   (!ir_15 & !ir_14 &  ir_11 &  ir_10 & !ir_8 & !ir_6 );
+    load        =   ( ir_15 & !ir_14 & !ir_13 &  ir_9 & !ir_8 ) # 
+                    ( ir_15 & !ir_14 & !ir_13 & !ir_11 ) # 
+                    (!ir_15 &  ir_14 &  ir_13 & !ir_12 &  ir_10 ) # 
+                    ( ir_15 & !ir_14 & !ir_9 &  ir_8 );
+    t_a         =   (!ir_15 &  ir_14 &  ir_13 & !ir_12 &  ir_10 );
+
+"-CU-DECODING----------------------------------------------------------------------------"
+
+" Local Intermediate Terms
+"       Local intermediate terms for the CU.
+
+" CPU Output Signals:
+"       Output signals for the CPU (rd, wr, io)
+"       Decoded in the attached mask pdf.
+    rd          =   (!ir_15 &  ir_13 & !ir_8 ) #                            " write
+                    ( ir_15 & !ir_14 & !ir_13 &  ir_9 & !ir_8 ) # 
+                    (!ir_15 &  ir_14 & !ir_12 & !ir_9 ) # 
+                    (!ir_15 & !ir_14 &  ir_12 & !ir_9 ) # 
+                    ( ir_15 & !ir_14 & !ir_13 & !ir_11 ) # 
+                    (!ir_15 &  ir_14 &  ir_10 & !ir_8 ) # 
+                    (!ir_15 & !ir_14 &  ir_12 & !ir_8 ) # 
+                    (!ir_15 &  ir_12 &  ir_10 & !ir_9 ) #
+                    popf # ( rts & !stall_1 ); 
+    wr          =   ( ir_15 & !ir_14 &  ir_13 &  ir_9 & !ir_8 ) #           " read
+                    ( ir_15 & !ir_14 &  ir_13 & !ir_11 ) #
+                    pushf # ( call & ( stall_3 # stall_2 ) );
+    io          =   ( ir_15 & !ir_14 &  ir_12 & !ir_11 & !ir_9 );           " io
+
+" CPU Mux Controls:
+"       Mux controls for the CPU in data selection.
+"       Decoded in the attached mask pdf.
+    " alu data mux controls
+   !dta_mux_0   =   t_a;                                                    " use register
+    dta_mux_1   =   (!ir_15 &  ir_13 & !ir_8 ) # 
+                    ( ir_15 & !ir_14 & !ir_13 &  ir_9 & !ir_8 ) # 
+                    (!ir_15 &  ir_14 & !ir_12 & !ir_9 ) # 
+                    (!ir_15 & !ir_14 &  ir_12 & !ir_9 ) # 
+                    ( ir_15 & !ir_14 & !ir_13 & !ir_11 ) # 
+                    (!ir_14 & !ir_13 & !ir_10 &  ir_9 & !ir_8 ) # 
+                    (!ir_15 &  ir_14 &  ir_10 & !ir_8 ) # 
+                    (!ir_15 &  ir_12 &  ir_10 & !ir_9 ) # 
+                    (!ir_15 &  ir_13 & !ir_12 &  ir_10 &  ir_0 );
+    " offset mux controls
+   !off_mux_0   =   rts;                                                    " use ir
+    " data data bus mux controls
+    ddb_mux_0   =   call &  stall_3;                                        " pc high
+    ddb_mux_1   =   call &  stall_2;                                        " pc low
+    ddb_mux_2   =   call &  stall_3;                                        " flags
+
+"-PAU-DECODING---------------------------------------------------------------------------"
+
+" Local Intermediate Terms:
+"       Local intermediate terms for the PAU.
+    jmp_abs     =   ( ir_15 &  ir_14 & !ir_13 ) # ( call & stall_2 );
+    jmp_rel     =   rel_en & ( ( ir_15 & !ir_14 &  ir_11 ) & ( ir_9 !$ ir_8 ) );
+
+" Relative Jump Enabling:
+"       Allows relative jumps to occur.
+    rel_en      =   ir_8 $ ( ((cond_rel == [0, 0, 0])    &   (!z & !c)      ) #
+                             ((cond_rel == [0, 0, 1])    &    !c            ) #
+                             ((cond_rel == [0, 1, 0])    &    !s            ) #
+                             ((cond_rel == [0, 1, 1])    &    !z            ) #
+                             ((cond_rel == [1, 0, 0])    &    !v            ) #
+                             ((cond_rel == [1, 0, 1])    &  (( v $  s) #  z)) #
+                             ((cond_rel == [1, 1, 0])    &   ( v $  s)      ) #
+                             ((cond_rel == [1, 1, 1])    &    !u            ) );
+
+" PAU Control Signals:
+"       Control signals for the PAU.
+"       Decoded in the attached mask pdf.
+   !pau_ctrl_0  =   jmp_abs # jmp_rel  # ( call & !( stall_2 #  stall_1 ) ) #
+                                         ( rts  & !( stall_1            ) );
+    pau_ctrl_1  =   jmp_abs;
+    pau_ctrl_2  =   jmp_rel;
+    pau_ctrl_3  =   jmp_rel # ( rts & !stall_2 & !stall_1 );
+    pau_ctrl_4  =   rts & stall_2;
+   !pau_ctrl_5  =   jmp_abs # ( rts & !stall_2 & !stall_1 );
+
+"-DAU-DECODING---------------------------------------------------------------------------"
+
+" Local Intermediate Terms
+"       Local intermediate terms for the DAU.
+    ta_         =   (!ir_14 & !ir_13 & !ir_12 & !ir_11 &  ir_9 &  ir_8 & !ir_5 & !ir_1 );
+
+" DAU Control Signals:
+"       Control signals for the DAU.
+"       Decoded in the attached mask pdf.
+    dau_ctrl_0  =   (!ir_15 & !ir_9 &  ir_8 &  ir_7 ) # 
+                    ( ir_15 & !ir_14 &  ir_10 &  ir_9 & !ir_8 ) # 
+                    (!ir_15 &  ir_14 & !ir_12 & !ir_9 &  ir_8 ) # 
+                    (!ir_14 &  ir_12 & !ir_9 &  ir_8 ) # 
+                    ( ir_15 & !ir_14 & !ir_11 &  ir_10 ) # 
+                    (!ir_15 & !ir_11 &  ir_10 & !ir_9 &  ir_8 );
+    dau_ctrl_1  =   (!ir_15 & !ir_14 & !ir_13 &  ir_10 & !ir_7 & !ir_4 & !ir_0 ) #
+                    (!ir_14 & !ir_10 &  ir_9 & !ir_8 ) # 
+                    (!ir_14 & !ir_10 &  ir_9 & !ir_8 ) # 
+                    (!ir_15 &  ir_10 &  ir_9 & !ir_8 ) # 
+                    ( ir_15 & !ir_14 & !ir_11 & !ir_10 &  ir_8 ) # 
+                    (!ir_15 & !ir_12 &  ir_9 & !ir_8 ) # (call & (stall_3 # stall_2));
+    dau_ctrl_2  =   ta_;
+   !dau_ctrl_3  =   ta_;
+    dau_ctrl_4  =   ( ir_11 & !ir_8 ) # ( ir_11 &  ir_7 ) # 
+                    ((stall_3 # stall_2) &  ir_13);
+    dau_ctrl_5  =   ( ir_15 & !ir_14 &  ir_10 &  ir_9 & !ir_8 ) # 
+                    (!ir_15 & !ir_14 & !ir_12 &  ir_7 & !ir_6 );
+    dau_ctrl_6  =   ( ir_15 & !ir_14 & !ir_10 &  ir_9 & !ir_8 ) # 
+                    (!ir_15 & !ir_14 & !ir_13 & !ir_12 &  ir_9 & !ir_7 & !ir_0 ) #
+                    (call & (stall_3 # stall_2)) # (rts & !stall_1);
+    dau_ctrl_7  =   ( ir_15 & !ir_12 &  ir_9 ) # 
+                    (!ir_14 & !ir_12 &  ir_10 & !ir_7 & !ir_6 ) # 
+                    ( call & (stall_3 # stall_2));
+   !dau_ctrl_8  =   ( ir_11 &  ir_9 &  ir_8 ) # 
+                    (!ir_15 & !ir_14 & !ir_12 & !ir_7 & !ir_6 ) # 
+                    ( call & (stall_3 # stall_2));
+
+"-ALU-DECODING---------------------------------------------------------------------------"
+
+" Local Intermediate Terms
+"       Local intermediate terms for the ALU.
+    cl          =   (!ir_14 & !ir_12 & !ir_11 &  ir_8 &  ir_6 & !ir_4 );
+    st          =   (!ir_15 &  ir_13 &  ir_11 &  ir_10 &  ir_9 );
+    dec         =   (!ir_15 &  ir_13 &  ir_12 &  ir_11 & !ir_10 );
+    neg         =   (!ir_14 &  ir_13 & !ir_12 & !ir_11 &  ir_8 );
+    right       =   (!ir_15 &  ir_14 &  ir_12 & !ir_10 & !ir_9 &  ir_8 );
+    asr         =   (!ir_15 &  ir_14 &  ir_12 & !ir_10 & !ir_9 &  ir_8 & !ir_1 &  ir_0 );
+    lsr         =   (!ir_15 &  ir_14 &  ir_12 & !ir_10 & !ir_9 &  ir_8 & !ir_1 & !ir_0 );
+    ror         =   (!ir_15 &  ir_14 &  ir_12 & !ir_10 & !ir_9 &  ir_8 &  ir_1 & !ir_0 );
+    rrc         =   (!ir_15 &  ir_14 &  ir_12 & !ir_10 & !ir_9 &  ir_8 &  ir_1 &  ir_0 );
+    lsl         =   (!ir_15 &  ir_14 &  ir_12 &  ir_11 & !ir_8 );
+    rlc         =   (!ir_15 &  ir_14 & !ir_13 & !ir_11 & !ir_10 & !ir_9 );
+    rol         =   (!ir_15 &  ir_14 & !ir_13 & !ir_10 &  ir_9 );
+    inc         =   (!ir_15 & !ir_14 & !ir_12 & !ir_9 & !ir_8 );
+
+" ALU Control Signals:
+"       Control signals for the ALU.
+"       Decoded in the attached mask pdf.
+    alu_ctrl_0  =   (!ir_15 & !ir_14 &  ir_12 & !ir_10 ) # 
+                    (!ir_14 &  ir_13 &  ir_11 ) # 
+                    neg # dec # right;
+    alu_ctrl_1  =   ir_12 & !load;
+    alu_ctrl_2  =   ( (ir_13 & !load) # load ) & 
+                    !(!ir_15 & !ir_14 & ir_13 & ir_12 & !ir_11 & !ir_10);
+    alu_ctrl_3  =   ( ir_14 & !load ) # load;
+    alu_ctrl_4  =   (!ir_15 & !ir_14 & !ir_10 ) # 
+                    cl # neg # rol;
+    alu_ctrl_5  =   (!ir_15 & !ir_14 &  ir_12 & !ir_10 ) # 
+                    neg # dec # asr;
+    alu_ctrl_6  =   !ir_10 & ( (!ir_15 & !ir_14 &  ir_12 ) # 
+                               ( ir_13 & !ir_12 ) ) #
+                    inc # dec # ror # rlc;
+    alu_ctrl_7  =   !ir_10 & ( (!ir_15 & !ir_14 &  ir_11 ) # 
+                               ( ir_13 & !ir_12 & !ir_11 ) ) #
+                               rrc # rlc;
+   !alu_ctrl_8  =   cl # right # st # rol # lsl;
+    alu_ctrl_9  =   right # rol # lsl;
+    alu_ctrl_10 =   ( ir_15 &  ir_13 ) # 
+                    (!ir_15 & !ir_14 & !ir_13 &  ir_10 ) # 
+                    ( ir_15 &  ir_11 &  ir_9  &  ir_8  ) # 
+                    ( ir_15 &  ir_11 & !ir_9  & !ir_8  ) # 
+                    ( ir_14 & !ir_12 &  ir_11 &  ir_10 ) # 
+                    (!ir_14 &  ir_13 & !ir_10 ) # 
+                    popf # st;
+  !alu_ctrl_11 =   ( (!ir_15           ) # 
+                      ( ir_14 & !ir_13 ) ) & !( (!ir_15 & !ir_14 & !ir_13 &  ir_10 ) #
+                                                (t_a # st                      ) );
+   !alu_ctrl_12 =   (!ir_15 & !ir_10 ) # neg;
+   !alu_ctrl_13 =   (!ir_15 & !ir_10 ) # ( ( ir_2 & ( cl # st ) ) # neg);
+   !alu_ctrl_14 =   popf # ( ir_1 & ( cl # st ) );
+   !alu_ctrl_15 =   popf # ( ir_0 & ( cl # st ) );
+    alu_ctrl_16 =   ir_2 & ( cl # st );
+    alu_ctrl_17 =   popf;
+
+"-CLOCKED-STATES-------------------------------------------------------------------------"
+
+" Instruction Register State:
+"       The state of the instruction register.
+"       Updates on normal instructions or the last cycle of call / rts.
+    ir_hold     =   ( call #  rts ) & !stall_1;
+    ir          :=  ( ir            &  ir_hold ) #
+                    ( pd_bus        & !ir_hold );
+
+" State Diagram:
+"       Each state represents how many clock cycles away the state is from idle.
+"       For example, stall_3 needs 3 clock cycles to return back to idle.
+"
+"       Every instruction takes at least one clock cycle, so the amount of clock cycles
+"       an instruction takes is the number of stall cycles plus one.
+    STATE_DIAGRAM       STALL
+        STATE           IDLE:
+            IF        ( call )      THEN    STALL_3                         " stall 3
+            ELSE IF   ( rts  )      THEN    STALL_2                         " stall 2
+            ELSE                            IDLE;                           " idle
+
+        STATE           STALL_3:
+            goto        STALL_2;                                            " stall 2
+
+        STATE           STALL_2:
+            goto        STALL_1;                                            " stall 1
+
+        STATE           STALL_1:
+            goto        IDLE;                                               " idle again
+                    
+"-CONTROL-UNIT-END-----------------------------------------------------------------------"
+
+END CU
+
+" This was god awful to do; no one should ever do the control unit this way.
+
